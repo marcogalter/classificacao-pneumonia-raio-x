@@ -1,0 +1,247 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\graphicspath{{figuras/}}
+
+\title{Sistema Inteligente para Análise e Classificação de Padrões em Imagens de Diagnóstico: Pneumonia em Radiografias de Tórax}
+\author{Marco Antonio Muniz Galter\\
+\small Sistemas de Informação, 8º período, Centro Universitário Salesiano (UniSales)\\
+\small Disciplina: Modelagem de Análise e Aquisição de Padrões em IA\\
+\small Professor: Alexandre Barbosa de Souza}
+\date{Novembro de 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Este trabalho desenvolve e compara três paradigmas de aprendizado de máquina para classificar radiografias de tórax pediátricas em normais ou com pneumonia, usando o dataset público \textit{Chest X-Ray Images (Pneumonia)}. As imagens foram padronizadas em tons de cinza e 64$\times$64 pixels, e a dimensionalidade foi reduzida com Análise de Componentes Principais (PCA), com o apoio da Análise Discriminante Linear (LDA) na visualização. Foram avaliados um paradigma supervisionado (Regressão Logística e SVM com kernel RBF, ajustados por \textit{GridSearchCV} com validação cruzada estratificada de 5 partes), um paradigma de aprendizado profundo (rede neural convolucional treinada do zero) e um paradigma não supervisionado (K-Means). Na validação cruzada, os modelos supervisionados atingiram F1 macro de até 0,965; no conjunto de teste, porém, o melhor resultado foi do SVM, com F1 macro de 0,700, acurácia de 76,6\% e ROC AUC de 0,906. A CNN obteve a maior ROC AUC (0,918), mas o menor F1 macro entre os supervisionados (0,627). O K-Means não recuperou as classes (ARI de 0,005), agrupando as imagens pela aparência global. A análise exploratória revelou um viés de aquisição entre as classes (cor e tamanho das imagens), que ajuda a explicar a queda de desempenho entre validação e teste. Discutem-se as limitações e as implicações éticas do uso desse tipo de sistema na saúde.
+\end{abstract}
+
+\section{Introdução}
+
+A pneumonia é uma das principais causas de morte de crianças menores de cinco anos no mundo, e a radiografia de tórax é um dos exames mais usados no seu diagnóstico. A interpretação dessas imagens, no entanto, depende de especialistas, que nem sempre estão disponíveis, e envolve padrões sutis, como opacidades nos pulmões. Sistemas de reconhecimento de padrões podem apoiar essa tarefa, servindo como ferramenta de triagem.
+
+O objetivo deste projeto é desenvolver, de forma individual, um sistema de Inteligência Artificial que percorra todo o ciclo de um projeto de ciência de dados aplicado a esse problema: aquisição e compreensão dos dados, análise exploratória, pré-processamento com redução de dimensionalidade, implementação e ajuste de modelos de três paradigmas diferentes (supervisionado, aprendizado profundo e não supervisionado), avaliação com métricas e validação cruzada, análise de erros e discussão crítica e ética dos resultados.
+
+\section{Trabalhos Relacionados}
+
+Kermany et al.~\cite{kermany2018} publicaram o dataset usado neste trabalho e aplicaram transferência de aprendizado com uma rede convolucional pré-treinada no ImageNet, relatando acurácia de cerca de 93\% na distinção entre radiografias normais e com pneumonia. Rajpurkar et al.~\cite{rajpurkar2017} propuseram a CheXNet, uma DenseNet de 121 camadas treinada em mais de 100 mil radiografias, com desempenho comparável ao de radiologistas na detecção de pneumonia.
+
+Por outro lado, Zech et al.~\cite{zech2018} mostraram que modelos de detecção de pneumonia em radiografias podem generalizar mal para imagens de outros hospitais, porque aprendem características ligadas à origem das imagens (equipamento, marcações, protocolo) em vez da doença. Geirhos et al.~\cite{geirhos2020} descrevem esse fenômeno de forma geral como \textit{shortcut learning} (aprendizado por atalhos). Esses trabalhos motivam a atenção deste projeto à diferença entre o desempenho na validação e no teste.
+
+Diferentemente dos trabalhos citados, que usam redes profundas e grandes volumes de dados, este projeto compara modelos clássicos sobre atributos de PCA, uma CNN simples e um método não supervisionado, com recursos computacionais limitados (CPU).
+
+\section{Metodologia}
+
+Todo o código foi desenvolvido em Python, no Google Colab (CPU), com as bibliotecas scikit-learn~\cite{pedregosa2011}, TensorFlow/Keras, NumPy, pandas e Matplotlib. A semente aleatória foi fixada em 42. O código está disponível em \url{https://github.com/marcogalter/classificacao-pneumonia-raio-x}.
+
+\subsection{Base de Dados}
+
+O dataset \textit{Chest X-Ray Images (Pneumonia)}, disponível no Kaggle (\texttt{paultimothymooney/chest-xray-pneumonia}) sob licença CC BY 4.0, deriva do trabalho de Kermany et al.~\cite{kermany2018}. Ele contém radiografias de tórax de crianças de 1 a 5 anos do Guangzhou Women and Children's Medical Center (China), rotuladas por especialistas em \texttt{NORMAL} ou \texttt{PNEUMONIA}. A aquisição foi feita pela biblioteca \texttt{kagglehub}. A Tabela~\ref{tab:dataset} resume o volume.
+
+\begin{table}[H]
+\centering
+\caption{Distribuição das imagens por pasta e classe.}
+\label{tab:dataset}
+\begin{tabular}{lrrrr}
+\toprule
+Pasta & NORMAL & PNEUMONIA & Total & \% PNEUMONIA \\
+\midrule
+train & 1.341 & 3.875 & 5.216 & 74,3 \\
+val & 8 & 8 & 16 & 50,0 \\
+test & 234 & 390 & 624 & 62,5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A análise exploratória mostrou: (i) forte desbalanceamento, com quase três pneumonias para cada imagem normal no treino (Figura~\ref{fig:classes}); (ii) nenhum arquivo corrompido; (iii) um \textbf{viés de aquisição}: todas as 283 imagens coloridas (RGB) pertencem à classe \texttt{PNEUMONIA}, e as imagens \texttt{NORMAL} são, em média, bem maiores (1.687$\times$1.380 pixels contra 1.195$\times$820), como mostra a Figura~\ref{fig:tamanho}. Cor e tamanho não têm relação médica com a doença, mas separam as classes neste dataset, o que cria o risco de o modelo aprender atalhos. Outros vieses são a população restrita (crianças de um único hospital) e a possibilidade de ruído nos rótulos. O brilho médio das imagens, por sua vez, praticamente não difere entre as classes.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{distribuicao_classes.png}
+\caption{Distribuição das classes nos conjuntos de treino e teste.}
+\label{fig:classes}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\textwidth]{tamanho_imagens.png}
+\caption{Tamanho original das imagens por classe: as imagens normais são maiores.}
+\label{fig:tamanho}
+\end{figure}
+
+\subsection{Pré-processamento}
+
+Por se tratar de imagens, não há valores ausentes no sentido tabular; o tratamento de qualidade consistiu em verificar arquivos ilegíveis (nenhum) e padronizar formatos. Cada imagem foi convertida para tons de cinza, redimensionada para 64$\times$64 pixels e normalizada para a faixa $[0, 1]$, resultando em 4.096 atributos por imagem. O rótulo categórico foi codificado como \texttt{NORMAL}~$=0$ e \texttt{PNEUMONIA}~$=1$.
+
+\textbf{Divisão dos dados.} As 5.216 imagens da pasta \texttt{train} formam o conjunto de treino, e as 624 da pasta \texttt{test}, o conjunto de teste, usado uma única vez na avaliação final. A pasta \texttt{val} (16 imagens) foi descartada. Para a CNN, 15\% do treino foram separados de forma estratificada como validação.
+
+\textbf{Redução de dimensionalidade.} Os pixels foram padronizados (média zero e variância unitária) e reduzidos com PCA~\cite{jolliffe2016}. Com 28 componentes preserva-se 80\% da variância; com 99, 90\%; e com 247, 95\% (Figura~\ref{fig:pca}). O primeiro componente (30,7\% da variância) representa o brilho e o contorno geral do tórax. Nos modelos, o PCA foi incluído dentro de um \textit{pipeline}, ajustado apenas com os dados de treino de cada rodada da validação cruzada, para evitar vazamento de informação. A LDA, que usa os rótulos, foi aplicada sobre os 100 primeiros componentes apenas para visualização: no treino ela separa bem as classes (Figura~\ref{fig:pca}, à direita), o que indica a existência de informação linear discriminante, embora essa separação seja otimista por ter sido medida nos próprios dados de ajuste.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.48\textwidth]{pca_variancia.png}
+\hfill
+\includegraphics[width=0.48\textwidth]{lda.png}
+\caption{Esquerda: variância explicada acumulada pelo PCA. Direita: projeção do treino no componente da LDA.}
+\label{fig:pca}
+\end{figure}
+
+\subsection{Modelos}
+
+\textbf{Paradigma supervisionado (obrigatório).} Foram testadas a \textbf{Regressão Logística}, modelo linear simples e interpretável, e a \textbf{SVM com kernel RBF}, que busca a fronteira de maior margem e permite separações não lineares. Ambas operam sobre os componentes do PCA. Os hiperparâmetros foram ajustados por \textit{GridSearchCV} com validação cruzada estratificada de 5 partes, usando o F1 macro como critério: número de componentes do PCA (50, 100 e 200 para a Regressão Logística; 50 e 100 para a SVM), parâmetro de regularização $C$ e peso das classes (nenhum ou balanceado).
+
+\textbf{Paradigma de aprendizado profundo (escolhido).} Uma \textbf{rede neural convolucional (CNN)}~\cite{goodfellow2016} treinada do zero, que recebe a imagem 64$\times$64 sem achatamento e aprende os atributos diretamente dos pixels: três blocos de convolução (16, 32 e 64 filtros 3$\times$3, ativação ReLU) seguidos de \textit{max pooling} 2$\times$2, uma camada densa de 64 neurônios com \textit{dropout} de 30\% e uma saída sigmoide, totalizando 170.881 parâmetros. O treino usou o otimizador Adam, perda de entropia cruzada binária, peso de classes balanceado e \textit{early stopping} pela perda de validação (paciência 5). A taxa de aprendizado foi escolhida entre 0,001 e 0,0003 pela menor perda de validação.
+
+\textbf{Paradigma não supervisionado (bônus).} O \textbf{K-Means} foi aplicado sobre 50 componentes do PCA, sem acesso aos rótulos, com $k$ de 2 a 6. Para comparação com as classes, usou-se $k = 2$, associando cada grupo à classe majoritária dentro dele no treino.
+
+\subsection{Métricas de Avaliação}
+
+\texttt{PNEUMONIA} foi considerada a classe positiva. Para os modelos supervisionados, foram usadas acurácia, precisão, \textit{recall} das duas classes, F1, \textbf{F1 macro} (média do F1 das duas classes, adequada ao desbalanceamento), ROC AUC e matriz de confusão. Para o K-Means, o \textbf{Silhouette Score} (coesão e separação dos grupos, de $-1$ a 1), a inércia (método do cotovelo) e o \textbf{Índice de Rand Ajustado} (ARI), que mede a concordância entre os grupos e as classes reais. Como referência, considerou-se um classificador que responde sempre \texttt{PNEUMONIA}.
+
+\section{Resultados e Discussão}
+
+\subsection{Validação cruzada}
+
+O \textit{GridSearchCV} escolheu, para a Regressão Logística, $C = 0{,}01$, sem peso de classes e 200 componentes; para a SVM, $C = 10$, peso de classes balanceado e 100 componentes. A Tabela~\ref{tab:cv} mostra a validação cruzada dos melhores modelos: ambos têm desempenho alto e desvio padrão pequeno entre as partes, o que indica estabilidade.
+
+\begin{table}[H]
+\centering
+\caption{Validação cruzada estratificada de 5 partes no treino (média $\pm$ desvio padrão).}
+\label{tab:cv}
+\begin{tabular}{lccc}
+\toprule
+Modelo & Acurácia & F1 macro & ROC AUC \\
+\midrule
+Regressão Logística & 0,961 $\pm$ 0,006 & 0,949 $\pm$ 0,008 & 0,989 $\pm$ 0,003 \\
+SVM (RBF) & 0,973 $\pm$ 0,005 & 0,965 $\pm$ 0,006 & 0,995 $\pm$ 0,002 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Na CNN, a taxa de 0,001 obteve menor perda de validação (0,067 contra 0,073) e acurácia de validação de 98,3\%. As curvas de aprendizado (Figura~\ref{fig:cnn}) mostram um \textit{overfitting} leve a partir da décima época, interrompido pelo \textit{early stopping}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{cnn_curvas.png}
+\caption{Curvas de perda e acurácia da CNN (taxa de aprendizado 0,001).}
+\label{fig:cnn}
+\end{figure}
+
+\subsection{Comparação no conjunto de teste}
+
+A Tabela~\ref{tab:teste} compara os modelos no conjunto de teste.
+
+\begin{table}[H]
+\centering
+\caption{Resultados no conjunto de teste (624 imagens). Tempo de ajuste em CPU, incluindo a busca de hiperparâmetros.}
+\label{tab:teste}
+\small
+\begin{tabular}{lcccccr}
+\toprule
+Modelo & Acurácia & Recall PNEU & Recall NORMAL & F1 macro & ROC AUC & Tempo (s) \\
+\midrule
+Sempre PNEUMONIA & 0,625 & 1,000 & 0,000 & 0,385 & - & - \\
+Regressão Logística & 0,744 & 0,990 & 0,333 & 0,661 & 0,905 & 202 \\
+SVM (RBF) & \textbf{0,766} & 0,987 & \textbf{0,397} & \textbf{0,700} & 0,906 & 80 \\
+CNN & 0,728 & \textbf{0,997} & 0,278 & 0,627 & \textbf{0,918} & 879 \\
+K-Means ($k=2$) & 0,625 & 1,000 & 0,000 & 0,385 & - & $<$1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+O resultado mais importante é a \textbf{queda entre validação e teste}: o F1 macro da SVM caiu de 0,965 para 0,700, e o da CNN de 0,978 (na validação) para 0,627. A queda ocorre em todos os paradigmas e é maior no modelo mais flexível (a CNN), o que aponta para uma \textbf{mudança de distribuição} entre as pastas \texttt{train} e \texttt{test}, coerente com o viés de aquisição observado na análise exploratória e com os achados de Zech et al.~\cite{zech2018}.
+
+Ainda assim, todos os modelos supervisionados têm ROC AUC entre 0,90 e 0,92 (Figura~\ref{fig:roc}), ou seja, ordenam bem as imagens. O problema está no limiar de decisão de 0,5: aprendido em um treino com 74\% de pneumonias, ele classifica muitos pulmões normais do teste como doentes. A SVM obteve o melhor equilíbrio entre as classes, com o maior F1 macro e o maior \textit{recall} de \texttt{NORMAL}, além do menor custo entre os modelos competitivos.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.48\textwidth]{roc.png}
+\hfill
+\includegraphics[width=0.48\textwidth]{confianca_cnn.png}
+\caption{Esquerda: curvas ROC no teste. Direita: probabilidade de pneumonia atribuída pela CNN às imagens de teste, por classe real.}
+\label{fig:roc}
+\end{figure}
+
+\subsection{Modelo não supervisionado}
+
+O K-Means obteve o maior Silhouette Score com $k = 2$, mas baixo (0,179), e a curva de inércia não apresentou um cotovelo claro, indicando que as imagens não formam grupos naturais bem definidos. Os dois grupos tinham maioria de pneumonia e, por isso, ambos foram associados a essa classe, reproduzindo o classificador de referência. O ARI de 0,005 confirma que os grupos não correspondem às classes. A Figura~\ref{fig:kmeans} mostra que o algoritmo dividiu as imagens ao longo do primeiro componente principal, ligado ao brilho e ao contorno geral do tórax: sem rótulos, ele seguiu a maior fonte de variação dos dados, que é a aparência global da imagem, e não o padrão sutil da doença. Isso evidencia que, para este problema, os rótulos são indispensáveis, mas também que o K-Means é útil na exploração, ao revelar que a principal variação do dataset não está relacionada ao diagnóstico.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\textwidth]{kmeans.png}
+\caption{Grupos do K-Means ($k=2$, esquerda) e classes reais (direita), no plano dos dois primeiros componentes do PCA.}
+\label{fig:kmeans}
+\end{figure}
+
+\subsection{Análise de erros e impacto do pré-processamento}
+
+Os erros concentram-se na classe \texttt{NORMAL}: de 60\% a 72\% dos pulmões normais são classificados como pneumonia, enquanto no máximo 1,3\% das pneumonias são perdidas (Figura~\ref{fig:matrizes}). Há 117 imagens normais erradas pelos três modelos supervisionados ao mesmo tempo, o que indica um erro sistemático, e não ruído de um modelo específico. A CNN atribui a muitas dessas imagens probabilidade próxima de 1, ou seja, erra com alta confiança, comportamento típico de dados fora da distribuição de treino.
+
+Quanto ao pré-processamento, a conversão para tons de cinza e o redimensionamento eliminam diretamente as diferenças de cor e tamanho entre as classes, mas podem não remover diferenças indiretas de resolução e compressão. O PCA permitiu que modelos clássicos operassem com 100 a 200 atributos em vez de 4.096, viabilizando a SVM em CPU com bom desempenho.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{matrizes_confusao.png}
+\caption{Matrizes de confusão no teste (linhas: classe real; colunas: classe prevista).}
+\label{fig:matrizes}
+\end{figure}
+
+\section{Análise Ética e de Impacto Social}
+
+\textbf{Custo dos erros.} Os modelos quase não deixam passar pneumonias, mas geram muitos falsos alarmes em crianças saudáveis, o que, em uso real, poderia levar a exames extras, uso desnecessário de antibióticos e ansiedade para as famílias.
+
+\textbf{Vieses.} O modelo aprendeu com uma população específica (crianças de um hospital chinês) e com diferenças de aquisição entre as classes. Em outra população ou outro equipamento, ele pode falhar de forma silenciosa e com alta confiança, como mostrou a análise de erros.
+
+\textbf{Privacidade.} Imagens médicas são dados pessoais sensíveis segundo a Lei Geral de Proteção de Dados~\cite{lgpd}. O dataset público é anonimizado, mas um sistema real exigiria base legal adequada, anonimização e controle de acesso.
+
+\textbf{Transparência e supervisão humana.} Um sistema como este deve servir apenas como apoio à triagem, com a decisão final do médico. A probabilidade produzida pelo modelo não deve ser interpretada como certeza clínica, e antes de qualquer uso seriam necessários validação externa, auditoria de vieses e aprovação regulatória.
+
+\section{Conclusão e Trabalhos Futuros}
+
+Este trabalho percorreu o ciclo completo de um sistema de reconhecimento de padrões aplicado a radiografias de tórax e comparou três paradigmas de aprendizado. O modelo recomendado é a \textbf{SVM com kernel RBF sobre 100 componentes do PCA}, que obteve o melhor desempenho no teste (F1 macro de 0,700 e \textit{recall} de \texttt{NORMAL} de 39,7\%), foi estável na validação cruzada e teve baixo custo computacional. A CNN, apesar da maior ROC AUC, foi a mais afetada pela mudança de distribuição, e o K-Means mostrou que a principal variação dos dados está na aparência das imagens, e não na doença.
+
+A principal lição é que \textbf{um desempenho alto na validação cruzada não garante generalização}: quando as condições de aquisição diferem entre treino e teste, os modelos mais flexíveis tendem a aprender atalhos. Como trabalhos futuros, propõem-se: ajustar o limiar de decisão com um conjunto de validação externo; aplicar \textit{data augmentation} (variações de brilho, contraste, escala e rotação) para reduzir a dependência das condições de aquisição; usar maior resolução e transferência de aprendizado; e validar o sistema em imagens de outros hospitais.
+
+\begin{thebibliography}{9}
+
+\bibitem{kermany2018}
+KERMANY, D. S. et al. Identifying medical diagnoses and treatable diseases by image-based deep learning. \textit{Cell}, v. 172, n. 5, p. 1122-1131, 2018.
+
+\bibitem{rajpurkar2017}
+RAJPURKAR, P. et al. CheXNet: radiologist-level pneumonia detection on chest X-rays with deep learning. \textit{arXiv preprint} arXiv:1711.05225, 2017.
+
+\bibitem{zech2018}
+ZECH, J. R. et al. Variable generalization performance of a deep learning model to detect pneumonia in chest radiographs: a cross-sectional study. \textit{PLOS Medicine}, v. 15, n. 11, e1002683, 2018.
+
+\bibitem{geirhos2020}
+GEIRHOS, R. et al. Shortcut learning in deep neural networks. \textit{Nature Machine Intelligence}, v. 2, p. 665-673, 2020.
+
+\bibitem{pedregosa2011}
+PEDREGOSA, F. et al. Scikit-learn: machine learning in Python. \textit{Journal of Machine Learning Research}, v. 12, p. 2825-2830, 2011.
+
+\bibitem{jolliffe2016}
+JOLLIFFE, I. T.; CADIMA, J. Principal component analysis: a review and recent developments. \textit{Philosophical Transactions of the Royal Society A}, v. 374, 20150202, 2016.
+
+\bibitem{goodfellow2016}
+GOODFELLOW, I.; BENGIO, Y.; COURVILLE, A. \textit{Deep Learning}. Cambridge: MIT Press, 2016.
+
+\bibitem{lgpd}
+BRASIL. Lei nº 13.709, de 14 de agosto de 2018. Lei Geral de Proteção de Dados Pessoais (LGPD). \textit{Diário Oficial da União}, Brasília, 2018.
+
+\end{thebibliography}
+
+\end{document}
